@@ -399,7 +399,9 @@
   .avatar-pick{
     width:56px; height:56px; border-radius:50%; background:rgba(255,255,255,0.16); flex-shrink:0;
     display:flex; align-items:center; justify-content:center; font-size:26px; cursor:pointer; border:2px solid rgba(255,255,255,0.3);
+    overflow:hidden;
   }
+  .avatar-pick img{ width:100%; height:100%; object-fit:cover; border-radius:50%; }
   .profile-name-input{
     background:transparent; border:none; border-bottom:1.5px solid rgba(255,255,255,0.4); color:#fff;
     font-family:'Kanit'; font-size:16px; padding:4px 0; outline:none; width:100%;
@@ -490,9 +492,9 @@
       <h1>ล้างคราบ</h1>
       <p>ค้นหาวิธีกำจัดคราบน้ำมัน แจ้งจุดที่พบคราบรั่วไหล และหาที่ทิ้งน้ำมันใช้แล้วใกล้บ้านคุณ</p>
       <div class="hero-stats">
-        <div class="hero-stat"><b>24</b><span>สูตรกำจัดคราบ</span></div>
-        <div class="hero-stat"><b>7</b><span>จุดรับซื้อในระบบ</span></div>
-        <div class="hero-stat"><b id="dashboardCount">182</b><span>จุดคราบที่ช่วยกำจัดไปแล้ว</span></div>
+        <div class="hero-stat"><b id="recipeCountStat">0</b><span>สูตรกำจัดคราบ</span></div>
+        <div class="hero-stat"><b id="stationCountStat">0</b><span>จุดรับซื้อในระบบ</span></div>
+        <div class="hero-stat"><b id="dashboardCount">0</b><span>จุดคราบที่ช่วยกำจัดไปแล้ว</span></div>
       </div>
     </div>
   </div>
@@ -625,6 +627,8 @@
       <button class="signout-btn" id="signOutBtn" style="display:none;">ออกจากระบบ</button>
     </div>
     <div class="avatar-options" id="avatarOptions"></div>
+    <input type="file" id="avatarCameraInput" accept="image/*" capture="user" style="display:none;">
+    <input type="file" id="avatarGalleryInput" accept="image/*" style="display:none;">
 
     <div class="profile-stats">
       <div class="pstat"><b id="favCountStat">0</b><span>สูตรโปรด</span></div>
@@ -1053,6 +1057,7 @@ function renderAdminQueue(){
         rating:0, ratingCount:0, reviews:[]
       });
       showToast(`อนุมัติสูตร "${p.title}" แล้ว — เผยแพร่ในหน้าสูตรแล้ว`);
+      document.getElementById('recipeCountStat').textContent = recipes.length;
       updateProfileStats();
       if(!pantryMode) renderRecipes();
     });
@@ -1291,6 +1296,16 @@ function renderReportHistory(){
 renderReportHistory();
 
 /* ---------- PROFILE ---------- */
+function setAvatarDisplay(value){
+  const pick = document.getElementById('avatarPick');
+  if(typeof value === 'string' && value.startsWith('data:image')){
+    pick.innerHTML = `<img src="${value}" alt="โปรไฟล์">`;
+  } else {
+    pick.innerHTML = '';
+    pick.textContent = value;
+  }
+}
+
 const avatarOptionsWrap = document.getElementById('avatarOptions');
 avatarChoices.forEach(a=>{
   const opt = document.createElement('div');
@@ -1298,13 +1313,44 @@ avatarChoices.forEach(a=>{
   opt.textContent = a;
   opt.addEventListener('click', ()=>{
     profileAvatar = a;
-    document.getElementById('avatarPick').textContent = a;
+    setAvatarDisplay(a);
     document.querySelectorAll('.avatar-opt').forEach(o=>o.classList.remove('selected'));
     opt.classList.add('selected');
     avatarOptionsWrap.classList.remove('open');
   });
   avatarOptionsWrap.appendChild(opt);
 });
+
+// two ways to set a real profile photo: take a photo, or choose from gallery
+const cameraOpt = document.createElement('div');
+cameraOpt.className = 'avatar-opt';
+cameraOpt.innerHTML = '📷';
+cameraOpt.title = 'ถ่ายรูป';
+cameraOpt.addEventListener('click', ()=> document.getElementById('avatarCameraInput').click());
+avatarOptionsWrap.appendChild(cameraOpt);
+
+const galleryOpt = document.createElement('div');
+galleryOpt.className = 'avatar-opt';
+galleryOpt.innerHTML = '🖼️';
+galleryOpt.title = 'เลือกจากคลังภาพ';
+galleryOpt.addEventListener('click', ()=> document.getElementById('avatarGalleryInput').click());
+avatarOptionsWrap.appendChild(galleryOpt);
+
+function handleAvatarFile(file){
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev)=>{
+    profileAvatar = ev.target.result;
+    setAvatarDisplay(profileAvatar);
+    document.querySelectorAll('.avatar-opt').forEach(o=>o.classList.remove('selected'));
+    avatarOptionsWrap.classList.remove('open');
+    showToast('อัปเดตรูปโปรไฟล์แล้ว');
+  };
+  reader.readAsDataURL(file);
+}
+document.getElementById('avatarCameraInput').addEventListener('change', (e)=> handleAvatarFile(e.target.files[0]));
+document.getElementById('avatarGalleryInput').addEventListener('change', (e)=> handleAvatarFile(e.target.files[0]));
+
 document.getElementById('avatarPick').addEventListener('click', ()=>{
   avatarOptionsWrap.classList.toggle('open');
 });
@@ -1368,6 +1414,8 @@ function renderStationList(){
 window.addEventListener('load', ()=>{
   initMap();
   renderStationList();
+  document.getElementById('recipeCountStat').textContent = recipes.length;
+  document.getElementById('stationCountStat').textContent = stations.length;
   let factIdx = 0;
   const bannerText = document.getElementById('envBannerText');
   bannerText.textContent = envFacts[0];

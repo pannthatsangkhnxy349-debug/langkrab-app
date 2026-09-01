@@ -18,6 +18,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <style>
   :root{
     --ink:#0E2A28;
@@ -430,7 +431,8 @@
 
   .admin-toggle{
     font-size:12.5px; font-weight:500; color:var(--oil); background:#fff; border:1px dashed var(--oil);
-    border-radius:12px; padding:10px 13px; margin:20px 0 10px; cursor:pointer; display:flex; align-items:center; gap:7px;
+    border-radius:12px; padding:10px 13px; margin:20px 0 10px; cursor:pointer; align-items:center; gap:7px;
+    display:none;
   }
   .admin-panel{ display:none; }
   .admin-panel.open{ display:block; }
@@ -776,8 +778,11 @@ const firebaseConfig = {
 };
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
+const db = firebase.firestore();
+const ADMIN_EMAIL = 'pannthatsangkhnxy349@gmail.com';
 let currentUser = null;
 let isGuestMode = false;
+let cloudLoaded = false; // guards against writing default/empty state back before cloud data has loaded
 
 const authOverlay = document.getElementById('authOverlay');
 const authForm = document.getElementById('authForm');
@@ -868,8 +873,20 @@ auth.onAuthStateChanged((user)=>{
     sub.textContent = user.email ? user.email : 'สมาชิกทีมล้างคราบ 🌱';
     const nameInput = document.getElementById('profileNameInput');
     if(!nameInput.value && user.displayName) nameInput.value = user.displayName;
+    document.getElementById('adminToggle').style.display = (user.email === ADMIN_EMAIL) ? 'flex' : 'none';
+    loadUserCloudData();
   } else {
     document.getElementById('signOutBtn').style.display = 'none';
+    document.getElementById('adminToggle').style.display = 'none';
+    cloudLoaded = false;
+    favorites.clear();
+    reports.length = 0;
+    userReviewCount = 0;
+    document.getElementById('profileNameInput').value = '';
+    document.getElementById('profileSub').textContent = 'สมาชิกทีมล้างคราบ 🌱';
+    renderRecipes();
+    renderReportHistory();
+    updateProfileStats();
     if(!isGuestMode) authOverlay.classList.remove('hidden');
   }
 });
@@ -886,6 +903,77 @@ document.getElementById('darkModeBtn').addEventListener('click', function(){
   this.textContent = isDark ? '☀️ โหมดสว่าง' : '🌙 โหมดมืด';
   if(map){ setTimeout(()=> map.invalidateSize(), 100); }
 });
+
+/* ---------- IMAGE COMPRESSION (used for profile photo + report photo before saving to Firestore) ---------- */
+function compressImageDataUrl(dataUrl, maxDim, quality){
+  return new Promise((resolve)=>{
+    const img = new Image();
+    img.onload = ()=>{
+      let { width, height } = img;
+      if(width > height && width > maxDim){ height = Math.round(height * (maxDim/width)); width = maxDim; }
+      else if(height > maxDim){ width = Math.round(width * (maxDim/height)); height = maxDim; }
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = ()=> resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+/* ---------- FIRESTORE SYNC (favorites, points/reviews count, reports, profile) ---------- */
+function userDocRef(){
+  return currentUser ? db.collection('users').doc(currentUser.uid) : null;
+}
+
+async function loadUserCloudData(){
+  const ref = userDocRef();
+  if(!ref) return;
+  cloudLoaded = false;
+  try{
+    const snap = await ref.get();
+    if(snap.exists){
+      const d = snap.data();
+      favorites.clear();
+      (d.favorites||[]).forEach(id=> favorites.add(id));
+      reports.length = 0;
+      (d.reports||[]).forEach(r=> reports.push(r));
+      userReviewCount = d.userReviewCount || 0;
+      if(d.profileName) document.getElementById('profileNameInput').value = d.profileName;
+      if(d.profileAvatar){ profileAvatar = d.profileAvatar; setAvatarDisplay(profileAvatar); }
+    } else {
+      await ref.set({
+        favorites: [], reports: [], userReviewCount: 0,
+        profileName: '', profileAvatar: profileAvatar,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+  } catch(e){
+    console.error('โหลดข้อมูลจาก Firestore ไม่สำเร็จ', e);
+    showToast('โหลดข้อมูลบัญชีไม่สำเร็จ ลองรีเฟรชอีกครั้ง');
+  }
+  cloudLoaded = true;
+  renderRecipes();
+  renderReportHistory();
+  updateProfileStats();
+}
+
+function saveUserCloudData(){
+  const ref = userDocRef();
+  if(!ref || !cloudLoaded) return;
+  ref.set({
+    favorites: Array.from(favorites),
+    reports: reports,
+    userReviewCount: userReviewCount,
+    profileName: document.getElementById('profileNameInput').value.trim(),
+    profileAvatar: profileAvatar,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  }, { merge:true }).catch(e=>{
+    console.error('บันทึกข้อมูลไป Firestore ไม่สำเร็จ', e);
+    showToast('บันทึกข้อมูลไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่');
+  });
+}
 
 /* ---------- DATA ---------- */
 const recipes = [
@@ -1014,6 +1102,7 @@ function buildRecipeCard(r, matchInfo){
     if(favorites.has(r.id)) favorites.delete(r.id); else favorites.add(r.id);
     e.currentTarget.textContent = favorites.has(r.id) ? '❤️' : '🤍';
     updateProfileStats();
+    saveUserCloudData();
   });
   return card;
 }
@@ -1331,6 +1420,7 @@ function renderRecipeSheet(r){
   document.getElementById('favBtn').addEventListener('click', ()=>{
     if(favorites.has(r.id)) favorites.delete(r.id); else favorites.add(r.id);
     updateProfileStats();
+    saveUserCloudData();
     renderRecipeSheet(r);
   });
 
@@ -1371,6 +1461,7 @@ function renderRecipeSheet(r){
     r.reviews.unshift({ stars: pendingStars || Math.round(r.rating), text: txt });
     userReviewCount += 1;
     updateProfileStats();
+    saveUserCloudData();
     showToast('ขอบคุณสำหรับรีวิว!');
     renderRecipeSheet(r);
   });
@@ -1385,14 +1476,17 @@ renderRecipes();
 
 /* ---------- REPORT ---------- */
 const photoInput = document.getElementById('photoInput');
+let currentReportPhoto = null;
 document.getElementById('photoDrop').addEventListener('click', (e)=>{ if(e.target.tagName!=='INPUT') photoInput.click(); });
 photoInput.addEventListener('change', (e)=>{
   const file = e.target.files[0];
   if(!file) return;
   const reader = new FileReader();
-  reader.onload = (ev)=>{
+  reader.onload = async (ev)=>{
+    const compressed = await compressImageDataUrl(ev.target.result, 480, 0.55);
+    currentReportPhoto = compressed || ev.target.result;
     const img = document.getElementById('photoPreview');
-    img.src = ev.target.result;
+    img.src = currentReportPhoto;
     img.style.display = 'block';
     document.getElementById('photoLabel').textContent = 'แตะเพื่อเปลี่ยนรูป';
     photoTaken = true;
@@ -1430,14 +1524,15 @@ document.getElementById('submitReport').addEventListener('click', ()=>{
   const surface = document.getElementById('surfaceType').value || 'ไม่ระบุ';
   const note = document.getElementById('reportNote').value;
   const now = new Date();
-  reports.unshift({ surface, note, coords:lastCoords, time: now.toLocaleString('th-TH'), status:'pending' });
+  reports.unshift({ surface, note, coords:lastCoords, time: now.toLocaleString('th-TH'), status:'pending', photo: currentReportPhoto || null });
   renderReportHistory();
   updateProfileStats();
+  saveUserCloudData();
   const counter = document.getElementById('dashboardCount');
   counter.textContent = parseInt(counter.textContent) + 1;
   showToast('ส่งเรื่องแจ้งเหตุเรียบร้อยแล้ว ขอบคุณที่ช่วยดูแลสิ่งแวดล้อม');
   // reset form
-  photoTaken = false; gpsShared = false;
+  photoTaken = false; gpsShared = false; currentReportPhoto = null;
   document.getElementById('photoPreview').style.display='none';
   document.getElementById('photoLabel').textContent = 'แตะเพื่อถ่ายรูปหรือเลือกรูปคราบน้ำมัน';
   document.getElementById('gpsBtn').textContent = '📍 แชร์พิกัดปัจจุบัน';
@@ -1458,6 +1553,7 @@ function renderReportHistory(){
   wrap.innerHTML = reports.map(r=>{
     const [cls,label] = statusMap[r.status];
     return `<div class="card">
+      ${r.photo ? `<img class="card-img" src="${r.photo}" alt="รูปคราบน้ำมัน">` : ''}
       <div class="card-top">
         <div><h3>${r.surface}</h3><span style="font-size:11.5px;color:#8a9997;">${r.time}</span></div>
         <span class="status-pill ${cls}">${label}</span>
@@ -1491,6 +1587,7 @@ avatarChoices.forEach(a=>{
     document.querySelectorAll('.avatar-opt').forEach(o=>o.classList.remove('selected'));
     opt.classList.add('selected');
     avatarOptionsWrap.classList.remove('open');
+    saveUserCloudData();
   });
   avatarOptionsWrap.appendChild(opt);
 });
@@ -1513,12 +1610,14 @@ avatarOptionsWrap.appendChild(galleryOpt);
 function handleAvatarFile(file){
   if(!file) return;
   const reader = new FileReader();
-  reader.onload = (ev)=>{
-    profileAvatar = ev.target.result;
+  reader.onload = async (ev)=>{
+    const compressed = await compressImageDataUrl(ev.target.result, 300, 0.6);
+    profileAvatar = compressed || ev.target.result;
     setAvatarDisplay(profileAvatar);
     document.querySelectorAll('.avatar-opt').forEach(o=>o.classList.remove('selected'));
     avatarOptionsWrap.classList.remove('open');
     showToast('อัปเดตรูปโปรไฟล์แล้ว');
+    saveUserCloudData();
   };
   reader.readAsDataURL(file);
 }
@@ -1528,10 +1627,10 @@ document.getElementById('avatarGalleryInput').addEventListener('change', (e)=> h
 document.getElementById('avatarPick').addEventListener('click', ()=>{
   avatarOptionsWrap.classList.toggle('open');
 });
-document.getElementById('profileNameInput').addEventListener('input', (e)=>{
-  document.querySelector('.profile-sub').textContent = e.target.value.trim()
-    ? `สมาชิกทีมล้างคราบ 🌱`
-    : 'สมาชิกทีมล้างคราบ 🌱';
+let nameSaveTimer = null;
+document.getElementById('profileNameInput').addEventListener('input', ()=>{
+  clearTimeout(nameSaveTimer);
+  nameSaveTimer = setTimeout(saveUserCloudData, 800);
 });
 
 function updateProfileStats(){

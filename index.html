@@ -1037,7 +1037,7 @@ auth.onAuthStateChanged((user)=>{
     document.getElementById('profileNameInput').value = '';
     document.getElementById('profileSub').textContent = 'สมาชิกทีมล้างคราบ 🌱';
     renderRecipes();
-    renderReportHistory();
+    
     updateProfileStats();
     if(!isGuestMode) authOverlay.classList.remove('hidden');
   }
